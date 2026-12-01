@@ -81,6 +81,9 @@ type flagsBuilder struct {
 
 	pluginFake        []string
 	pluginNameToValue map[string]*pluginValue
+
+	pendingPluginName  string
+	pendingPluginIsOut bool
 }
 
 func newFlagsBuilder() *flagsBuilder {
@@ -153,12 +156,12 @@ func (f *flagsBuilder) Bind(flagSet *pflag.FlagSet) {
 		`Execute parallel plugin calls for every directory containing .proto files.`,
 	)
 
-	// MUST be a StringArray instead of StringSlice so we do not split on commas
-	// Otherwise --go_out=foo=bar,baz=bat:out would be treated as --go_out=foo=bar --go_out=baz=bat:out
-	flagSet.StringArrayVar(
-		&f.pluginFake,
+	// MUST be an array-like value instead of a StringSlice so we do not split on commas.
+	// Otherwise --go_out=foo=bar,baz=bat:out would be treated as --go_out=foo=bar --go_out=baz=bat:out.
+	flagSet.VarP(
+		&pluginFakeValue{flagsBuilder: f},
 		pluginFakeFlagName,
-		nil,
+		"",
 		`If you are calling this, you should not be.`,
 	)
 	_ = flagSet.MarkHidden(pluginFakeFlagName)
@@ -195,11 +198,11 @@ func (f *flagsBuilder) Bind(flagSet *pflag.FlagSet) {
 
 func (f *flagsBuilder) Normalize(flagSet *pflag.FlagSet, name string) string {
 	if name != "descriptor_set_out" && strings.HasSuffix(name, "_out") {
-		f.pluginFakeParse(name, "_out", true)
+		f.setPendingPlugin(strings.TrimSuffix(name, "_out"), true)
 		return pluginFakeFlagName
 	}
 	if strings.HasSuffix(name, "_opt") {
-		f.pluginFakeParse(name, "_opt", false)
+		f.setPendingPlugin(strings.TrimSuffix(name, "_opt"), false)
 		return pluginFakeFlagName
 	}
 	return strings.ReplaceAll(name, "-", "_")
@@ -246,19 +249,50 @@ func (f *flagsBuilder) Build(args []string) (*env, error) {
 	}, nil
 }
 
-func (f *flagsBuilder) pluginFakeParse(name string, suffix string, isOut bool) {
-	pluginName := strings.TrimSuffix(name, suffix)
+func (f *flagsBuilder) setPendingPlugin(pluginName string, isOut bool) {
+	f.pendingPluginName = pluginName
+	f.pendingPluginIsOut = isOut
+}
+
+func (f *flagsBuilder) pluginFakeSet(pluginName string, value string, isOut bool) {
 	pluginValue, ok := f.pluginNameToValue[pluginName]
 	if !ok {
 		pluginValue = newPluginValue()
 		f.pluginNameToValue[pluginName] = pluginValue
 	}
 	index := len(f.pluginFake)
+	f.pluginFake = append(f.pluginFake, value)
 	if isOut {
 		pluginValue.OutIndexes = append(pluginValue.OutIndexes, index)
 	} else {
 		pluginValue.OptIndexes = append(pluginValue.OptIndexes, index)
 	}
+}
+
+type pluginFakeValue struct {
+	flagsBuilder *flagsBuilder
+}
+
+func (v *pluginFakeValue) String() string {
+	if v.flagsBuilder == nil {
+		return "[]"
+	}
+	return "[" + strings.Join(v.flagsBuilder.pluginFake, ",") + "]"
+}
+
+func (v *pluginFakeValue) Set(value string) error {
+	if v.flagsBuilder.pendingPluginName == "" {
+		return fmt.Errorf("cannot set %s directly", pluginFakeFlagName)
+	}
+	pluginName := v.flagsBuilder.pendingPluginName
+	isOut := v.flagsBuilder.pendingPluginIsOut
+	v.flagsBuilder.pendingPluginName = ""
+	v.flagsBuilder.pluginFakeSet(pluginName, value, isOut)
+	return nil
+}
+
+func (v *pluginFakeValue) Type() string {
+	return "stringArray"
 }
 
 func (f *flagsBuilder) buildRec(
