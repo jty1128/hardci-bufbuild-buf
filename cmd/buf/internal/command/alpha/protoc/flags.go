@@ -255,9 +255,13 @@ func (f *flagsBuilder) pluginFakeParse(name string, suffix string, isOut bool) {
 	}
 	index := len(f.pluginFake)
 	if isOut {
-		pluginValue.OutIndexes = append(pluginValue.OutIndexes, index)
+		if len(pluginValue.OutIndexes) == 0 || pluginValue.OutIndexes[len(pluginValue.OutIndexes)-1] != index {
+			pluginValue.OutIndexes = append(pluginValue.OutIndexes, index)
+		}
 	} else {
-		pluginValue.OptIndexes = append(pluginValue.OptIndexes, index)
+		if len(pluginValue.OptIndexes) == 0 || pluginValue.OptIndexes[len(pluginValue.OptIndexes)-1] != index {
+			pluginValue.OptIndexes = append(pluginValue.OptIndexes, index)
+		}
 	}
 }
 
